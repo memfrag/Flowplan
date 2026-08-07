@@ -79,13 +79,26 @@ struct Sidebar: View {
             }
 
             Section("Focus") {
-                focusRow(.backlog, title: "Blocked")
-                focusRow(.readyToStart, title: "Ready")
-                focusRow(.inProgress, title: "In Progress")
-                focusRow(.done, title: "Done")
-                focusRow(.closed, title: "Closed")
+                // One graph build for all five counts. `viewModel.count(of:)` rebuilds the plan's
+                // whole dependency graph per call, and this list is rebuilt whenever *any* project
+                // is touched — including by typing in the Project Manager window.
+                let counts = focusCounts
+                focusRow(.backlog, title: "Blocked", count: counts[.backlog] ?? 0)
+                focusRow(.readyToStart, title: "Ready", count: counts[.readyToStart] ?? 0)
+                focusRow(.inProgress, title: "In Progress", count: counts[.inProgress] ?? 0)
+                focusRow(.done, title: "Done", count: counts[.done] ?? 0)
+                focusRow(.closed, title: "Closed", count: counts[.closed] ?? 0)
             }
         }
+    }
+
+    /// Task counts per display state for the active plan, from a single graph build.
+    private var focusCounts: [TaskDisplayState: Int] {
+        var counts: [TaskDisplayState: Int] = [:]
+        for state in viewModel.displayStates().values {
+            counts[state, default: 0] += 1
+        }
+        return counts
     }
 
     // MARK: - Plan picker (sidebar header)
@@ -184,13 +197,13 @@ struct Sidebar: View {
         }
     }
 
-    private func focusRow(_ state: TaskDisplayState, title: String) -> some View {
+    private func focusRow(_ state: TaskDisplayState, title: String, count: Int) -> some View {
         NavigationLink(value: SidebarSelection.focus(state)) {
             Label {
                 HStack {
                     Text(title)
                     Spacer()
-                    Text("\(viewModel.count(of: state))")
+                    Text("\(count)")
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
                 }

@@ -97,7 +97,7 @@ struct ProjectManagerView: View {
         return sections.map { PlanSection(name: $0.name, plans: $0.plans) }
     }
 
-    private func planRows(in section: PlanSection) -> some View {
+    private func planRows(in section: PlanSection, groups: [String]) -> some View {
         // Each row is its own view so that SwiftUI's observation tracking scopes to that project.
         // Inline, this body read every project's `title`, `icon` and `tasks` — so editing one
         // project's name invalidated the whole window and re-faulted all 50-odd task relationships
@@ -105,7 +105,7 @@ struct ProjectManagerView: View {
         ForEach(section.plans) { plan in
             PlanRow(
                 plan: plan,
-                groups: planGroups,
+                groups: groups,
                 onRename: {
                     renameText = plan.title
                     renamingPlan = plan
@@ -140,11 +140,16 @@ struct ProjectManagerView: View {
     }
 
     var body: some View {
-        NavigationSplitView {
+        // Both computed once per render and threaded down. `planGroups` in particular used to be
+        // passed as an argument *inside* the row loop, so it was recomputed — map, Set, filter,
+        // sort over every project — once per row.
+        let groups = planGroups
+        let sections = groupedPlans
+        return NavigationSplitView {
             List(selection: $selectedPlanID) {
-                ForEach(groupedPlans, id: \.name) { section in
+                ForEach(sections, id: \.name) { section in
                     Section {
-                        planRows(in: section)
+                        planRows(in: section, groups: groups)
                     } header: {
                         // The ungrouped section leads and stays unlabelled, so projects look the
                         // same as before until the user actually starts grouping things.
@@ -157,7 +162,7 @@ struct ProjectManagerView: View {
             .frame(minWidth: 200)
             .searchable(text: $searchText, placement: .sidebar, prompt: "Filter projects…")
             .overlay {
-                if isFiltering && groupedPlans.isEmpty {
+                if isFiltering && sections.isEmpty {
                     ContentUnavailableView.search(text: searchText)
                 }
             }
@@ -173,7 +178,7 @@ struct ProjectManagerView: View {
             }
         } detail: {
             if let plan = selectedPlan {
-                editor(for: plan)
+                editor(for: plan, groups: groups)
             } else {
                 ContentUnavailableView(
                     "No Project Selected",
@@ -233,10 +238,19 @@ struct ProjectManagerView: View {
 
     // MARK: - Editor
 
-    private func editor(for plan: Plan) -> some View {
-        Form {
+    private func editor(for plan: Plan, groups: [String]) -> some View {
+        let planID = plan.id
+        return Form {
             Section("Project") {
-                TextField("Name", text: titleBinding(plan))
+                DraftText(value: plan.title) { [weak store] newValue in
+                    guard let plan = livePlan(planID) else { return }
+                    plan.title = newValue
+                    plan.touch()
+                    store?.saveSoon()
+                } content: { draft in
+                    TextField("Name", text: draft)
+                }
+                .id(planID)
             }
 
             Section("Icon") {
@@ -251,7 +265,7 @@ struct ProjectManagerView: View {
             Section("Group") {
                 // `.id` rebuilds the field (reseeding its draft) when a different project is
                 // selected, so the editor never shows a stale group name.
-                GroupField(plan: plan, existingGroups: planGroups) {
+                GroupField(plan: plan, existingGroups: groups) {
                     store.setGroup($0, for: plan)
                 }
                 .id(plan.id)
@@ -261,9 +275,17 @@ struct ProjectManagerView: View {
             }
 
             Section("Description") {
-                TextEditor(text: summaryBinding(plan))
-                    .frame(minHeight: 100)
-                    .font(.body)
+                DraftText(value: plan.summary) { [weak store] newValue in
+                    guard let plan = livePlan(planID) else { return }
+                    plan.summary = newValue
+                    plan.touch()
+                    store?.saveSoon()
+                } content: { draft in
+                    TextEditor(text: draft)
+                        .frame(minHeight: 100)
+                        .font(.body)
+                }
+                .id(planID)
             }
 
             Section("Repositories") {
@@ -275,13 +297,22 @@ struct ProjectManagerView: View {
                     HStack(spacing: 8) {
                         Image(systemName: "chevron.left.forwardslash.chevron.right")
                             .foregroundStyle(.secondary)
-                        TextField(
-                            "Repository URL",
-                            text: repoBinding(plan, index),
-                            prompt: Text("https://github.com/owner/repo")
-                        )
-                        .labelsHidden()
-                        .textFieldStyle(.roundedBorder)
+                        DraftText(value: plan.repositoryURLs[index]) { [weak store] newValue in
+                            guard let plan = livePlan(planID),
+                                  index < plan.repositoryURLs.count else { return }
+                            plan.repositoryURLs[index] = newValue
+                            plan.touch()
+                            store?.saveSoon()
+                        } content: { draft in
+                            TextField(
+                                "Repository URL",
+                                text: draft,
+                                prompt: Text("https://github.com/owner/repo")
+                            )
+                            .labelsHidden()
+                            .textFieldStyle(.roundedBorder)
+                        }
+                        .id("\(planID)-repo-\(index)")
                         if let url = validURL(plan.repositoryURLs[index]) {
                             Link(destination: url) {
                                 Image(systemName: "arrow.up.right.square")
@@ -385,34 +416,72 @@ struct ProjectManagerView: View {
         store.save()
     }
 
-    // The free-text fields below fire once per keystroke. They write through to the model
-    // immediately but persist via `saveSoon()`: a synchronous save per character also schedules a
-    // CloudKit export each time, and re-runs the `@Query` backing the whole window.
+    /// Looks a project up by id rather than capturing it.
+    ///
+    /// ``DraftText`` commits asynchronously — on a debounce, or as the field goes away — so the
+    /// project may have been deleted (or synced away from another device) between the keystroke and
+    /// the write. Writing through a dangling `@Model` reference traps.
+    private func livePlan(_ id: UUID) -> Plan? {
+        plans.first { $0.id == id }
+    }
+}
 
-    private func titleBinding(_ plan: Plan) -> Binding<String> {
-        Binding(
-            get: { plan.title },
-            set: { plan.title = $0; plan.touch(); store.saveSoon() }
-        )
+/// Edits a string in a local draft and writes it back only once typing settles.
+///
+/// The point is that keystrokes must not touch the model. Every observer of a `Plan` is invalidated
+/// by a write — including the *main window's* sidebar, which lists all project titles in a picker
+/// and recomputes per-state task counts. Profiling the release build while typing a project name
+/// showed `Sidebar.body`, `FlowplanWindow.body` and `PlanViewModel.count(of:)` (which rebuilds the
+/// whole task graph) all hot, in a different window from the one being typed in. Deferring the write
+/// means neither window re-renders until the user pauses.
+///
+/// This is the same approach ``GroupField`` already takes, and for the same reason.
+private struct DraftText<Content: View>: View {
+
+    /// The current value on the model. Re-seeds the draft when it changes underneath us.
+    let value: String
+    let commit: (String) -> Void
+    @ViewBuilder let content: (Binding<String>) -> Content
+
+    @State private var draft: String
+    /// Set while the draft holds edits that haven't been written back yet.
+    @State private var isDirty = false
+
+    init(
+        value: String,
+        commit: @escaping (String) -> Void,
+        @ViewBuilder content: @escaping (Binding<String>) -> Content
+    ) {
+        self.value = value
+        self.commit = commit
+        self.content = content
+        _draft = State(initialValue: value)
     }
 
-    private func summaryBinding(_ plan: Plan) -> Binding<String> {
-        Binding(
-            get: { plan.summary },
-            set: { plan.summary = $0; plan.touch(); store.saveSoon() }
-        )
+    private var binding: Binding<String> {
+        Binding(get: { draft }, set: { draft = $0; isDirty = true })
     }
 
-    private func repoBinding(_ plan: Plan, _ index: Int) -> Binding<String> {
-        Binding(
-            get: { index < plan.repositoryURLs.count ? plan.repositoryURLs[index] : "" },
-            set: {
-                guard index < plan.repositoryURLs.count else { return }
-                plan.repositoryURLs[index] = $0
-                plan.touch()
-                store.saveSoon()
+    var body: some View {
+        content(binding)
+            // `.task(id:)` restarts on each keystroke, so the sleep only elapses once typing pauses.
+            .task(id: draft) {
+                guard isDirty, draft != value else { return }
+                try? await Task.sleep(for: .milliseconds(400))
+                guard !Task.isCancelled else { return }
+                commit(draft)
+                isDirty = false
             }
-        )
+            .onChange(of: value) { _, newValue in
+                // An external change (iCloud sync, the rename sheet) re-seeds the field — but never
+                // while there are unwritten edits, or it would eat what is being typed.
+                guard !isDirty, newValue != draft else { return }
+                draft = newValue
+            }
+            .onDisappear {
+                // Selecting another project or closing the window must not discard a pending edit.
+                if isDirty { commit(draft) }
+            }
     }
 }
 
