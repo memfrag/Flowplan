@@ -718,7 +718,10 @@ struct GraphCanvasView: View {
     /// Whether the graph currently renders no cards (no tasks in the plan, or all filtered out) —
     /// drives the centered "No tasks yet" placeholder.
     private var graphIsEmpty: Bool {
-        viewModel.renderSnapshot().orderedTasks.isEmpty
+        // Deliberately not `renderSnapshot()` — this is evaluated on every canvas pass, and building
+        // a second full snapshot (graph + per-task display states) just to test emptiness doubled the
+        // canvas's per-frame work.
+        !viewModel.hasVisibleTasks
     }
 
     private var isShowingEmptyReadyFocus: Bool {

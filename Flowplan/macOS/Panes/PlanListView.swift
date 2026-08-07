@@ -13,8 +13,9 @@ struct PlanListView: View {
     /// The order sections appear in — actionable work first, archived last.
     private let sectionOrder: [TaskDisplayState] = [.inProgress, .readyToStart, .backlog, .done, .closed]
 
-    /// Filtered tasks grouped by display state, built from a single graph snapshot.
-    private var groups: [TaskDisplayState: [PlanTask]] {
+    /// Filtered tasks grouped by display state, built from a single graph snapshot. Call once per
+    /// render and hold the result — as a computed property it rebuilt the graph for every section.
+    private func makeGroups() -> [TaskDisplayState: [PlanTask]] {
         guard let graph = viewModel.plan?.graph else { return [:] }
         var result: [TaskDisplayState: [PlanTask]] = [:]
         for task in viewModel.tasks {
@@ -26,6 +27,7 @@ struct PlanListView: View {
     }
 
     var body: some View {
+        let groups = makeGroups()
         List(selection: selectionBinding) {
             ForEach(sectionOrder, id: \.self) { state in
                 let items = groups[state] ?? []
@@ -34,7 +36,9 @@ struct PlanListView: View {
                         ForEach(items) { task in
                             row(task)
                                 .tag(task.id)
-                                .contextMenu { rowContextMenu(task) }
+                                // The section a task lands in *is* its display state, so the menu
+                                // doesn't need to re-derive it (which rebuilt the graph per row).
+                                .contextMenu { rowContextMenu(task, state: state) }
                         }
                     } header: {
                         sectionHeader(state, count: items.count)
@@ -55,8 +59,7 @@ struct PlanListView: View {
     }
 
     @ViewBuilder
-    private func rowContextMenu(_ task: PlanTask) -> some View {
-        let state = viewModel.displayState(of: task)
+    private func rowContextMenu(_ task: PlanTask, state: TaskDisplayState) -> some View {
         if state == .closed || state == .done {
             Button("Reopen") { viewModel.reopen(task) }
         } else {

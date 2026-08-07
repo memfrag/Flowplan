@@ -325,11 +325,35 @@ public final class PlanStore {
 
     // MARK: - Saving
 
+    @ObservationIgnored
+    private var pendingSave: Task<Void, Never>?
+
+    /// How long ``saveSoon()`` waits for typing to stop before flushing.
+    private static let saveCoalescingDelay: Duration = .milliseconds(400)
+
     public func save() {
+        pendingSave?.cancel()
+        pendingSave = nil
         do {
             try modelContext.save()
         } catch {
             Logger.persistence.error("Failed to save model context: \(error.localizedDescription)")
+        }
+    }
+
+    /// Coalesces a burst of writes into one save shortly after the burst ends.
+    ///
+    /// For per-keystroke edits (the inspector's title/details/notes/tags fields) a synchronous
+    /// `save()` per character is the dominant cost of typing — with the CloudKit-mirrored store each
+    /// one also schedules an export. The mutation itself has already landed in the `ModelContext`,
+    /// so every reader and `@Query` sees it immediately; only the flush is deferred. Any other
+    /// mutation calls ``save()``, which cancels the timer and writes everything at once.
+    public func saveSoon() {
+        pendingSave?.cancel()
+        pendingSave = Task { [weak self] in
+            try? await Task.sleep(for: Self.saveCoalescingDelay)
+            guard !Task.isCancelled, let self else { return }
+            self.save()
         }
     }
 }

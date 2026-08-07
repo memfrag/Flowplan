@@ -13,6 +13,9 @@ struct PlanTimelineView: View {
 
     var body: some View {
         let columns = buildColumns()
+        // One graph build for the whole timeline — deriving each card's state individually rebuilt
+        // the plan's dependency graph once per visible task.
+        let states = viewModel.displayStates()
 
         if columns.isEmpty {
             ContentUnavailableView(
@@ -24,7 +27,7 @@ struct PlanTimelineView: View {
             ScrollView(.horizontal, showsIndicators: true) {
                 HStack(alignment: .top, spacing: 14) {
                     ForEach(columns) { column in
-                        columnView(column)
+                        columnView(column, states: states)
                     }
                 }
                 .padding(16)
@@ -35,14 +38,14 @@ struct PlanTimelineView: View {
 
     // MARK: - Column
 
-    private func columnView(_ column: TimelineColumn) -> some View {
+    private func columnView(_ column: TimelineColumn, states: [UUID: TaskDisplayState]) -> some View {
         VStack(spacing: 0) {
             header(column)
 
             ScrollView(.vertical, showsIndicators: false) {
                 LazyVStack(spacing: 10) {
                     ForEach(column.tasks) { task in
-                        card(task, showsDate: column.isOverdue)
+                        card(task, state: states[task.id] ?? .readyToStart, showsDate: column.isOverdue)
                     }
                 }
                 .padding(10)
@@ -90,9 +93,8 @@ struct PlanTimelineView: View {
 
     // MARK: - Card
 
-    private func card(_ task: PlanTask, showsDate: Bool) -> some View {
-        let state = viewModel.displayState(of: task)
-        return VStack(alignment: .leading, spacing: 6) {
+    private func card(_ task: PlanTask, state: TaskDisplayState, showsDate: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 Image(systemName: state.systemImage)
                     .font(.caption)

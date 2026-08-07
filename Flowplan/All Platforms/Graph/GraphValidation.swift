@@ -39,6 +39,23 @@ nonisolated public enum DependencyValidationError: Error, Equatable, Sendable {
 
 nonisolated extension TaskGraph {
 
+    /// Every task reachable from `startID` by following dependency edges
+    /// (prerequisite ───▶ dependent), including `startID` itself.
+    ///
+    /// One traversal answers the reachability question for *all* tasks at once, which is what callers
+    /// vetting a whole list of candidates want — see ``PlanViewModel/candidatePrerequisites(for:)``.
+    public func reachableIDs(from startID: UUID) -> Set<UUID> {
+        var visited = Set<UUID>()
+        var stack = [startID]
+
+        while let current = stack.popLast() {
+            guard visited.insert(current).inserted else { continue }
+            stack.append(contentsOf: dependentIDs(of: current))
+        }
+
+        return visited
+    }
+
     /// Whether `targetID` is reachable from `startID` by following dependency edges
     /// (prerequisite ───▶ dependent).
     public func isReachable(from startID: UUID, to targetID: UUID) -> Bool {
@@ -47,8 +64,7 @@ nonisolated extension TaskGraph {
 
         while let current = stack.popLast() {
             if current == targetID { return true }
-            if visited.contains(current) { continue }
-            visited.insert(current)
+            guard visited.insert(current).inserted else { continue }
             stack.append(contentsOf: dependentIDs(of: current))
         }
 

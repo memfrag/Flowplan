@@ -56,11 +56,14 @@ struct TaskInspectorPanel: View {
     @ViewBuilder
     /// The narrow single-column layout used by the sidebar inspector.
     private func content(for task: PlanTask) -> some View {
-        let state = viewModel.displayState(of: task)
+        // One graph build for the whole panel. This body re-runs on every keystroke — typing touches
+        // `updatedAt`, which the panel displays — so asking the view model for each relationship
+        // separately would rebuild the dependency graph a dozen times per character.
+        let relations = viewModel.relations(of: task)
         return VStack(alignment: .leading, spacing: 16) {
-            fieldsSection(task, state: state)
+            fieldsSection(task, state: relations.state)
             descriptionSection(task)
-            dependencySections(task)
+            dependencySections(task, relations: relations)
             commentsSection(task)
             notesSection(task)
         }
@@ -69,11 +72,11 @@ struct TaskInspectorPanel: View {
     /// The two-column layout used by the pop-out editor window (see ``TaskEditorWindow``): fields and
     /// free text on the left, relationships and comments on the right, each independently scrollable.
     private func wideContent(for task: PlanTask) -> some View {
-        let state = viewModel.displayState(of: task)
+        let relations = viewModel.relations(of: task)
         return HStack(alignment: .top, spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    fieldsSection(task, state: state)
+                    fieldsSection(task, state: relations.state)
                     descriptionSection(task)
                     notesSection(task)
                 }
@@ -85,7 +88,7 @@ struct TaskInspectorPanel: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    dependencySections(task)
+                    dependencySections(task, relations: relations)
                     commentsSection(task)
                 }
                 .padding(.vertical, 8)
@@ -209,28 +212,29 @@ struct TaskInspectorPanel: View {
     // MARK: - Dependency sections
 
     @ViewBuilder
-    private func dependencySections(_ task: PlanTask) -> some View {
-        let blockers = viewModel.blockers(of: task)
-        let prerequisites = viewModel.prerequisites(of: task)
-        let dependents = viewModel.dependents(of: task)
-        let unlocked = viewModel.unlockedByCompleting(task)
-
+    private func dependencySections(_ task: PlanTask, relations: PlanViewModel.TaskRelations) -> some View {
         VStack(alignment: .leading, spacing: 16) {
-            if !blockers.isEmpty {
-                taskListSection("Blocked by", tasks: blockers)
+            if !relations.blockers.isEmpty {
+                taskListSection("Blocked by", tasks: relations.blockers, relations: relations)
             }
-            prerequisitesSection(task, prerequisites: prerequisites)
-            taskListSection("Next tasks", tasks: dependents, emptyText: "Nothing depends on this task.")
-            if !unlocked.isEmpty {
-                taskListSection("Unlocked by completing this", tasks: unlocked)
+            prerequisitesSection(task, relations: relations)
+            taskListSection(
+                "Next tasks",
+                tasks: relations.dependents,
+                relations: relations,
+                emptyText: "Nothing depends on this task."
+            )
+            if !relations.unlocked.isEmpty {
+                taskListSection("Unlocked by completing this", tasks: relations.unlocked, relations: relations)
             }
         }
         .padding(.horizontal, 8)
     }
 
     /// Editable "Dependencies" section: add a prerequisite from a menu, or remove existing ones.
-    private func prerequisitesSection(_ task: PlanTask, prerequisites: [PlanTask]) -> some View {
-        let candidates = viewModel.candidatePrerequisites(for: task)
+    private func prerequisitesSection(_ task: PlanTask, relations: PlanViewModel.TaskRelations) -> some View {
+        let candidates = relations.candidatePrerequisites
+        let prerequisites = relations.prerequisites
         return VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text("Dependencies").font(.headline).foregroundStyle(.secondary)
@@ -256,7 +260,7 @@ struct TaskInspectorPanel: View {
                 Text("This task has no dependencies.").font(.footnote).foregroundStyle(.tertiary)
             } else {
                 ForEach(prerequisites) { dependency in
-                    let depState = viewModel.displayState(of: dependency)
+                    let depState = relations.state(of: dependency)
                     HStack(spacing: 7) {
                         Image(systemName: depState.systemImage).foregroundStyle(depState.color)
                         Button(dependency.title) { viewModel.selectTask(dependency.id) }
@@ -277,7 +281,12 @@ struct TaskInspectorPanel: View {
         }
     }
 
-    private func taskListSection(_ title: String, tasks: [PlanTask], emptyText: String? = nil) -> some View {
+    private func taskListSection(
+        _ title: String,
+        tasks: [PlanTask],
+        relations: PlanViewModel.TaskRelations,
+        emptyText: String? = nil
+    ) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text(title).font(.headline).foregroundStyle(.secondary)
@@ -290,7 +299,7 @@ struct TaskInspectorPanel: View {
                 }
             } else {
                 ForEach(tasks) { dependency in
-                    let depState = viewModel.displayState(of: dependency)
+                    let depState = relations.state(of: dependency)
                     Button {
                         viewModel.selectTask(dependency.id)
                     } label: {
@@ -376,18 +385,36 @@ struct TaskInspectorPanel: View {
 
     /// Renders `text` as Markdown, falling back to plain text if it can't be parsed and to a muted
     /// placeholder when empty.
-    @ViewBuilder
     private func markdownView(_ text: String, placeholder: String) -> some View {
-        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            Text(placeholder).font(.body).foregroundStyle(.tertiary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        } else if let document = try? MarkdownDocument(text) {
-            Markdown(document, lazy: false)
-                .tint(.blue)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        } else {
-            Text(text).font(.body).textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
+        MarkdownText(text: text, placeholder: placeholder).equatable()
+    }
+
+    /// Renders Markdown, re-parsing only when the text itself changes.
+    ///
+    /// Parsing builds an `AttributedString` and a block tree — MarkdownUI explicitly warns against
+    /// doing it per refresh. The inspector's body re-runs on every keystroke, so without the
+    /// `Equatable` gate every comment (and any open preview) would be re-parsed for each character
+    /// typed anywhere in the panel.
+    private struct MarkdownText: View, Equatable {
+        let text: String
+        let placeholder: String
+
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.text == rhs.text && lhs.placeholder == rhs.placeholder
+        }
+
+        var body: some View {
+            if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Text(placeholder).font(.body).foregroundStyle(.tertiary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else if let document = try? MarkdownDocument(text) {
+                Markdown(document, lazy: false)
+                    .tint(.blue)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                Text(text).font(.body).textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
     }
 
@@ -602,21 +629,25 @@ struct TaskInspectorPanel: View {
         )
     }
 
+    // The free-text fields below write through to the model immediately but persist via `saveSoon()`:
+    // these bindings fire once per keystroke, and a synchronous (CloudKit-mirrored) save per
+    // character is the single biggest source of typing lag.
+
     private func titleBinding(_ task: PlanTask) -> Binding<String> {
         taskBinding(task, default: "", get: { $0.title }) { task, value in
-            task.title = value; task.touch(); viewModel.store?.save()
+            task.title = value; task.touch(); viewModel.store?.saveSoon()
         }
     }
 
     private func detailsBinding(_ task: PlanTask) -> Binding<String> {
         taskBinding(task, default: "", get: { $0.details }) { task, value in
-            task.details = value; task.touch(); viewModel.store?.save()
+            task.details = value; task.touch(); viewModel.store?.saveSoon()
         }
     }
 
     private func notesBinding(_ task: PlanTask) -> Binding<String> {
         taskBinding(task, default: "", get: { $0.notes }) { task, value in
-            task.notes = value; task.touch(); viewModel.store?.save()
+            task.notes = value; task.touch(); viewModel.store?.saveSoon()
         }
     }
 
@@ -629,7 +660,7 @@ struct TaskInspectorPanel: View {
                 .map { $0.trimmingCharacters(in: .whitespaces) }
                 .filter { !$0.isEmpty && seen.insert($0).inserted }
             task.touch()
-            viewModel.store?.save()
+            viewModel.store?.saveSoon()
         }
     }
 

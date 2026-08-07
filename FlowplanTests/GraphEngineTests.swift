@@ -92,6 +92,27 @@ struct GraphEngineTests {
         #expect(graph.blockerIDs(of: b).isEmpty)
     }
 
+    // `reachableIDs(from:)` answers `isReachable` for every task in one traversal — the two must
+    // agree, since candidate-prerequisite vetting swapped a per-candidate `isReachable` for it.
+    @Test func reachableIDsAgreesWithPairwiseReachability() {
+        let a = UUID(), b = UUID(), c = UUID(), d = UUID()
+        // a ─▶ b ─▶ c, with d off on its own. Also a ─▶ c, so c is reached two ways.
+        let graph = makeGraph(
+            tasks: [(a, .notStarted), (b, .notStarted), (c, .notStarted), (d, .notStarted)],
+            edges: [(a, b), (b, c), (a, c)]
+        )
+        let all = [a, b, c, d]
+        for start in all {
+            let reachable = graph.reachableIDs(from: start)
+            #expect(reachable.contains(start))
+            for target in all {
+                #expect(reachable.contains(target) == graph.isReachable(from: start, to: target))
+            }
+        }
+        #expect(graph.reachableIDs(from: a) == Set([a, b, c]))
+        #expect(graph.reachableIDs(from: d) == Set([d]))
+    }
+
     @Test func selfAndDuplicateValidation() {
         let a = UUID(), b = UUID()
         let graph = makeGraph(tasks: [(a, .notStarted), (b, .notStarted)], edges: [(a, b)])

@@ -60,6 +60,39 @@ struct PlanViewModelTests {
         }
     }
 
+    @Test func candidatePrerequisitesMatchPerCandidateValidation() {
+        // `candidatePrerequisites` now vets the whole list with one reachability traversal instead of
+        // running cycle detection per candidate. It must still admit exactly the tasks that
+        // `validateNewDependency` would accept.
+        let container = AppEnvironment.makeModelContainer(inMemory: true)
+        let store = PlanStore(modelContext: container.mainContext)
+        let viewModel = PlanViewModel()
+        viewModel.configure(store: store)
+        try? withExtendedLifetime(container) {
+            let plan = store.createPlan(title: "P")
+            viewModel.plan = plan
+            let a = store.createTask(in: plan, title: "A", at: .zero)
+            let b = store.createTask(in: plan, title: "B", at: .zero)
+            let c = store.createTask(in: plan, title: "C", at: .zero)
+            let d = store.createTask(in: plan, title: "D", at: .zero)
+            // a ─▶ b ─▶ c; d is unconnected.
+            try store.createDependency(in: plan, from: a, to: b)
+            try store.createDependency(in: plan, from: b, to: c)
+
+            for task in [a, b, c, d] {
+                let graph = plan.graph
+                let expected = viewModel.tasks.filter { candidate in
+                    candidate.id != task.id
+                        && (try? graph.validateNewDependency(from: candidate.id, to: task.id)) != nil
+                }
+                #expect(viewModel.candidatePrerequisites(for: task).map(\.id) == expected.map(\.id))
+            }
+
+            // Spot-check the interesting one: B already has A, and C is downstream of B.
+            #expect(viewModel.candidatePrerequisites(for: b).map(\.title) == ["D"])
+        }
+    }
+
     @Test func reassigningSamePlanKeepsViewport() {
         let viewModel = PlanViewModel()
         let plan = Plan(title: "A")

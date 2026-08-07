@@ -10,12 +10,12 @@ nonisolated extension TaskGraph {
 
     /// Identifiers of tasks that must be completed before `taskID` (its direct prerequisites).
     public func prerequisiteIDs(of taskID: UUID) -> [UUID] {
-        edges.filter { $0.dependentTaskID == taskID }.map(\.prerequisiteTaskID)
+        prerequisitesByTask[taskID] ?? []
     }
 
     /// Identifiers of tasks that directly depend on `taskID`.
     public func dependentIDs(of taskID: UUID) -> [UUID] {
-        edges.filter { $0.prerequisiteTaskID == taskID }.map(\.dependentTaskID)
+        dependentsByTask[taskID] ?? []
     }
 
     /// Prerequisites of `taskID` that are not yet resolved (neither Done nor Closed) — i.e. what is

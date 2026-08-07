@@ -12,10 +12,43 @@ struct OverviewPane: View {
 
     private var tasks: [PlanTask] { viewModel.tasks }
 
-    /// Tasks grouped by derived state, built from a single graph snapshot.
-    private var groups: [TaskDisplayState: [PlanTask]] {
-        guard let graph = viewModel.plan?.graph else { return [:] }
-        return Dictionary(grouping: tasks) { graph.displayState(of: $0.id) }
+    /// Everything the dashboard draws, derived from **one** graph build.
+    ///
+    /// `groups` used to be a computed property, so every stat tile, section and row rebuilt the
+    /// plan's dependency graph from scratch — a dozen-plus builds per render, plus one more per
+    /// blocked row for its blocker names.
+    private struct Summary {
+        var groups: [TaskDisplayState: [PlanTask]] = [:]
+        var stateByID: [UUID: TaskDisplayState] = [:]
+        /// Pre-joined blocker names for the blocked section, keyed by blocked task id.
+        var blockerNamesByID: [UUID: String] = [:]
+
+        func state(of task: PlanTask) -> TaskDisplayState {
+            stateByID[task.id] ?? .readyToStart
+        }
+
+        func count(_ state: TaskDisplayState) -> Int {
+            groups[state]?.count ?? 0
+        }
+    }
+
+    private func makeSummary() -> Summary {
+        guard let plan = viewModel.plan else { return Summary() }
+        let graph = plan.graph
+        var summary = Summary()
+        for task in tasks {
+            let state = graph.displayState(of: task.id)
+            summary.stateByID[task.id] = state
+            summary.groups[state, default: []].append(task)
+        }
+        let titleByID = Dictionary(plan.tasks.map { ($0.id, $0.title) }, uniquingKeysWith: { first, _ in first })
+        for task in summary.groups[.backlog] ?? [] {
+            let names = graph.blockerIDs(of: task.id).compactMap { titleByID[$0] }
+            if !names.isEmpty {
+                summary.blockerNamesByID[task.id] = names.joined(separator: ", ")
+            }
+        }
+        return summary
     }
 
     private let tiles: [(state: TaskDisplayState, label: String)] = [
@@ -27,19 +60,20 @@ struct OverviewPane: View {
     ]
 
     var body: some View {
+        let summary = makeSummary()
         ScrollView {
             VStack(alignment: .leading, spacing: 26) {
-                header
+                header(summary)
 
                 if tasks.isEmpty {
                     emptyState
                 } else {
-                    statTiles
-                    taskSection("Ready to start", state: .readyToStart,
+                    statTiles(summary)
+                    taskSection("Ready to start", state: .readyToStart, summary: summary,
                                 empty: "Nothing is ready to start — complete blockers to unlock more.")
-                    taskSection("In progress", state: .inProgress,
+                    taskSection("In progress", state: .inProgress, summary: summary,
                                 empty: "No tasks in progress.")
-                    blockedSection
+                    blockedSection(summary)
                 }
             }
             .padding(28)
@@ -50,32 +84,32 @@ struct OverviewPane: View {
 
     // MARK: - Header
 
-    private var header: some View {
+    private func header(_ summary: Summary) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(viewModel.plan?.title ?? "Overview")
                 .font(.largeTitle.bold())
-            Text(summaryLine)
+            Text(summaryLine(summary))
                 .foregroundStyle(.secondary)
         }
     }
 
-    private var summaryLine: String {
+    private func summaryLine(_ summary: Summary) -> String {
         let total = tasks.count
-        let ready = groups[.readyToStart]?.count ?? 0
-        let inProgress = groups[.inProgress]?.count ?? 0
-        let done = groups[.done]?.count ?? 0
+        let ready = summary.count(.readyToStart)
+        let inProgress = summary.count(.inProgress)
+        let done = summary.count(.done)
         return "\(total) task\(total == 1 ? "" : "s") · \(ready) ready · \(inProgress) in progress · \(done) done"
     }
 
     // MARK: - Stat tiles
 
-    private var statTiles: some View {
+    private func statTiles(_ summary: Summary) -> some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 132), spacing: 12)], spacing: 12) {
             ForEach(tiles, id: \.state) { tile in
                 Button {
                     viewModel.focus(on: tile.state)
                 } label: {
-                    statTile(state: tile.state, label: tile.label, count: groups[tile.state]?.count ?? 0)
+                    statTile(state: tile.state, label: tile.label, count: summary.count(tile.state))
                 }
                 .buttonStyle(.plain)
             }
@@ -103,30 +137,34 @@ struct OverviewPane: View {
 
     // MARK: - Sections
 
-    private func taskSection(_ title: String, state: TaskDisplayState, empty: String) -> some View {
-        let items = groups[state] ?? []
+    private func taskSection(
+        _ title: String,
+        state: TaskDisplayState,
+        summary: Summary,
+        empty: String
+    ) -> some View {
+        let items = summary.groups[state] ?? []
         return VStack(alignment: .leading, spacing: 8) {
             sectionHeader(title, count: items.count)
             if items.isEmpty {
                 Text(empty).font(.callout).foregroundStyle(.tertiary)
             } else {
-                ForEach(items) { taskRow($0) }
+                ForEach(items) { taskRow($0, state: summary.state(of: $0)) }
             }
         }
     }
 
     @ViewBuilder
-    private var blockedSection: some View {
-        let items = groups[.backlog] ?? []
+    private func blockedSection(_ summary: Summary) -> some View {
+        let items = summary.groups[.backlog] ?? []
         if !items.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
                 sectionHeader("Blocked", count: items.count)
                 ForEach(items) { task in
                     VStack(alignment: .leading, spacing: 2) {
-                        taskRow(task)
-                        let blockers = viewModel.blockers(of: task)
-                        if !blockers.isEmpty {
-                            Text("Blocked by \(blockers.map(\.title).joined(separator: ", "))")
+                        taskRow(task, state: summary.state(of: task))
+                        if let names = summary.blockerNamesByID[task.id] {
+                            Text("Blocked by \(names)")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .padding(.leading, 24)
@@ -145,9 +183,8 @@ struct OverviewPane: View {
         }
     }
 
-    private func taskRow(_ task: PlanTask) -> some View {
-        let state = viewModel.displayState(of: task)
-        return Button {
+    private func taskRow(_ task: PlanTask, state: TaskDisplayState) -> some View {
+        Button {
             viewModel.openTaskInGraph(task)
         } label: {
             HStack(spacing: 9) {

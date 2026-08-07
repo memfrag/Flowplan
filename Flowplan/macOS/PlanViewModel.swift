@@ -245,7 +245,83 @@ public final class PlanViewModel {
     }
 
     public func count(of state: TaskDisplayState) -> Int {
-        tasks.filter { displayState(of: $0) == state }.count
+        guard let plan else { return 0 }
+        let graph = plan.graph
+        return plan.tasks.filter { graph.displayState(of: $0.id) == state }.count
+    }
+
+    /// Derived display states for every task in the plan, keyed by id, from a **single** graph build.
+    ///
+    /// Views that show a state per row should use this rather than calling ``displayState(of:)`` in a
+    /// loop — each of those calls rebuilds the whole graph.
+    public func displayStates() -> [UUID: TaskDisplayState] {
+        guard let plan else { return [:] }
+        let graph = plan.graph
+        var states: [UUID: TaskDisplayState] = [:]
+        states.reserveCapacity(plan.tasks.count)
+        for task in plan.tasks {
+            states[task.id] = graph.displayState(of: task.id)
+        }
+        return states
+    }
+
+    /// Whether the plan has any task the graph canvas would draw (closed tasks are hidden).
+    /// Cheaper than building a whole ``RenderSnapshot`` just to ask if it is empty.
+    public var hasVisibleTasks: Bool {
+        (plan?.tasks ?? []).contains { $0.progress != .closed }
+    }
+
+    // MARK: - Task relations
+
+    /// Everything the inspector needs to know about one task's place in the dependency graph,
+    /// derived from a **single** ``TaskGraph`` build.
+    ///
+    /// The inspector's body re-runs on every keystroke (typing touches `updatedAt`, which it
+    /// displays), and the individual `blockers`/`prerequisites`/`dependents`/`displayState` accessors
+    /// each rebuild the graph from scratch — so asking them one by one made typing quadratic in the
+    /// size of the plan.
+    public struct TaskRelations {
+        public var state: TaskDisplayState = .readyToStart
+        public var blockers: [PlanTask] = []
+        public var prerequisites: [PlanTask] = []
+        public var dependents: [PlanTask] = []
+        public var unlocked: [PlanTask] = []
+        public var candidatePrerequisites: [PlanTask] = []
+
+        /// Display states for every task mentioned above, so rows don't re-derive them.
+        public var stateByID: [UUID: TaskDisplayState] = [:]
+
+        public func state(of task: PlanTask) -> TaskDisplayState {
+            stateByID[task.id] ?? .readyToStart
+        }
+    }
+
+    public func relations(of task: PlanTask) -> TaskRelations {
+        guard let plan else { return TaskRelations() }
+        let graph = plan.graph
+        let taskByID = Dictionary(plan.tasks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        func resolve(_ ids: [UUID]) -> [PlanTask] { ids.compactMap { taskByID[$0] } }
+
+        // A candidate would create a cycle exactly when it is reachable from `task` by following
+        // dependency edges, so one traversal vets the whole list — rather than one cycle-detecting
+        // traversal per candidate.
+        let wouldCycle = graph.reachableIDs(from: task.id)
+        let existingPrerequisites = Set(graph.prerequisiteIDs(of: task.id))
+
+        var relations = TaskRelations(
+            state: graph.displayState(of: task.id),
+            blockers: resolve(graph.blockerIDs(of: task.id)),
+            prerequisites: resolve(graph.prerequisiteIDs(of: task.id)),
+            dependents: resolve(graph.dependentIDs(of: task.id)),
+            unlocked: resolve(graph.unlockedByCompleting(task.id)),
+            candidatePrerequisites: tasks.filter {
+                !wouldCycle.contains($0.id) && !existingPrerequisites.contains($0.id)
+            }
+        )
+        for related in relations.blockers + relations.prerequisites + relations.dependents + relations.unlocked {
+            relations.stateByID[related.id] = graph.displayState(of: related.id)
+        }
+        return relations
     }
 
     // MARK: - Selection
@@ -474,12 +550,7 @@ public final class PlanViewModel {
 
     /// Tasks that may be added as a prerequisite of `task` (no self/duplicate/cycle).
     public func candidatePrerequisites(for task: PlanTask) -> [PlanTask] {
-        guard let plan else { return [] }
-        let graph = plan.graph
-        return tasks.filter { candidate in
-            candidate.id != task.id
-                && (try? graph.validateNewDependency(from: candidate.id, to: task.id)) != nil
-        }
+        relations(of: task).candidatePrerequisites
     }
 
     /// Adds `prerequisite ───▶ task` (i.e. `task` depends on `prerequisite`).

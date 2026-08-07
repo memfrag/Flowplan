@@ -19,9 +19,23 @@ nonisolated public struct TaskGraph: Sendable {
     /// Directed dependency edges: `prerequisite ───▶ dependent`.
     public let edges: [DependencyEdge]
 
+    /// Adjacency indices built once at init, so neighbour lookups are O(1) rather than a linear scan
+    /// of ``edges``. Deriving display state for every task otherwise costs O(tasks × edges), which is
+    /// hot: the graph is queried once per card, per inspector row, and per list/board row.
+    let prerequisitesByTask: [UUID: [UUID]]
+    let dependentsByTask: [UUID: [UUID]]
+
     public init(progressByTask: [UUID: TaskProgress], edges: [DependencyEdge]) {
         self.progressByTask = progressByTask
         self.edges = edges
+        var prerequisites: [UUID: [UUID]] = [:]
+        var dependents: [UUID: [UUID]] = [:]
+        for edge in edges {
+            prerequisites[edge.dependentTaskID, default: []].append(edge.prerequisiteTaskID)
+            dependents[edge.prerequisiteTaskID, default: []].append(edge.dependentTaskID)
+        }
+        self.prerequisitesByTask = prerequisites
+        self.dependentsByTask = dependents
     }
 
     /// All task identifiers in the graph.
@@ -45,7 +59,7 @@ nonisolated public struct TaskGraph: Sendable {
         if progress == .closed { return .closed }
         if progress == .done { return .done }
 
-        let hasUnresolvedPrerequisite = prerequisiteIDs(of: taskID).contains { !self.progress(of: $0).isResolved }
+        let hasUnresolvedPrerequisite = (prerequisitesByTask[taskID] ?? []).contains { !self.progress(of: $0).isResolved }
         if hasUnresolvedPrerequisite {
             return .backlog
         }
