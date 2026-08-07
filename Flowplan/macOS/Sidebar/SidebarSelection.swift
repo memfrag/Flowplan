@@ -12,4 +12,6 @@ enum SidebarSelection: Hashable {
     case overview
     case mode(PlanViewMode)
     case focus(TaskDisplayState)
+    /// A saved filter belonging to the active project, by ``SmartGroup/id``.
+    case smartGroup(UUID)
 }

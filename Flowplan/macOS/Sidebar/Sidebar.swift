@@ -17,6 +17,9 @@ struct Sidebar: View {
     @State private var selection: SidebarSelection? = .mode(.graph)
     @State private var isInspectorPresented: Bool = true
 
+    /// The smart group being edited in a sheet, if any.
+    @State private var editingSmartGroup: SmartGroup?
+
     var body: some View {
         NavigationSplitView {
             sidebarList
@@ -35,6 +38,9 @@ struct Sidebar: View {
         }
         .searchable(text: $viewModel.searchText, isPresented: $viewModel.isSearchPresented, prompt: "Search tasks…")
         .onChange(of: selection) { _, newValue in apply(newValue) }
+        .sheet(item: $editingSmartGroup) { group in
+            SmartGroupEditor(group: group, viewModel: viewModel)
+        }
         .alert(
             viewModel.activeAlert?.title ?? "",
             isPresented: alertPresented,
@@ -89,7 +95,53 @@ struct Sidebar: View {
                 focusRow(.done, title: "Done", count: counts[.done] ?? 0)
                 focusRow(.closed, title: "Closed", count: counts[.closed] ?? 0)
             }
+
+            Section("Smart Groups") {
+                let groups = viewModel.plan?.smartGroups ?? []
+                if groups.isEmpty {
+                    Text("Saved filters appear here.")
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                } else {
+                    ForEach(groups) { group in
+                        smartGroupRow(group)
+                    }
+                }
+                Button {
+                    newSmartGroup()
+                } label: {
+                    Label("New Smart Group…", systemImage: "plus")
+                        .font(.subheadline)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+            }
         }
+    }
+
+    private func smartGroupRow(_ group: SmartGroup) -> some View {
+        NavigationLink(value: SidebarSelection.smartGroup(group.id)) {
+            Label {
+                Text(group.name.isEmpty ? "Untitled Filter" : group.name)
+                    .lineLimit(1)
+            } icon: {
+                Image(systemName: group.icon)
+            }
+        }
+        .help(group.criteria.summary)
+        .contextMenu {
+            Button("Edit…") { editingSmartGroup = group }
+            Button("Delete", role: .destructive) {
+                if viewModel.activeSmartGroupID == group.id { viewModel.clearSmartGroup() }
+                store.deleteSmartGroup(group)
+            }
+        }
+    }
+
+    private func newSmartGroup() {
+        guard let plan = viewModel.plan else { return }
+        let group = store.createSmartGroup(in: plan)
+        editingSmartGroup = group
     }
 
     /// Task counts per display state for the active plan, from a single graph build.
@@ -352,6 +404,9 @@ struct Sidebar: View {
         case .focus(let state):
             // Closed tasks aren't drawn on the graph, so show them in the list instead.
             viewModel.focus(on: state)
+        case .smartGroup(let id):
+            guard let group = viewModel.plan?.smartGroups.first(where: { $0.id == id }) else { break }
+            viewModel.applySmartGroup(group)
         case nil:
             break
         }

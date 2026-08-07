@@ -70,7 +70,7 @@ extension AppEnvironment {
     /// entitlement, unsigned/ad-hoc build, etc. — it falls back to a local-only store so the app
     /// still runs. In-memory stores (previews/tests) never use CloudKit.
     static func makeModelContainer(inMemory: Bool = false) -> ModelContainer {
-        let schema = Schema([Plan.self, PlanTask.self, TaskDependency.self, TaskComment.self])
+        let schema = Schema([Plan.self, PlanTask.self, TaskDependency.self, TaskComment.self, SmartGroup.self])
 
         // A test run boots the app as its test host, which would otherwise open the real store and
         // mirror it to CloudKit. Unit tests make their own in-memory containers; the ambient one must

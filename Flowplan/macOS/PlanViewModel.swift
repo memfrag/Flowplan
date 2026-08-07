@@ -54,6 +54,7 @@ public final class PlanViewModel {
     public var plan: Plan? {
         didSet {
             guard plan?.id != oldValue?.id else { return }
+            planDidChange()
             // Each plan remembers its own canvas pan/zoom, so switching projects doesn't inherit the
             // previous project's viewport (which is disorienting). Save the outgoing plan's position
             // and restore the incoming plan's, defaulting to origin/100% for a plan not seen yet.
@@ -81,6 +82,12 @@ public final class PlanViewModel {
             showOverview = false
             if viewMode != .graph { showCriticalPath = false }
         }
+    }
+
+    /// Clearing the plan must drop any smart group selected in it — its criteria belong to that
+    /// project and its id would otherwise dangle.
+    private func planDidChange() {
+        clearSmartGroup()
     }
     /// The set of currently selected tasks. Multi-selection is driven by shift-clicking cards or
     /// shift-dragging a marquee on the canvas.
@@ -110,6 +117,21 @@ public final class PlanViewModel {
 
     /// Focus filters; when non-empty, non-matching tasks are dimmed (spec §11.2).
     public var activeFilters: Set<TaskDisplayState> = []
+
+    /// The smart group currently applied, if any. Filters alongside ``activeFilters`` and
+    /// ``searchText`` — selecting one from the sidebar clears the Focus filter and vice versa, so
+    /// only one saved filter is ever in force.
+    public var activeSmartGroupID: UUID?
+
+    /// The active smart group's criteria, resolved once so `matches(_:displayState:)` doesn't walk
+    /// the plan's groups per task.
+    @ObservationIgnored
+    private var cachedCriteria: (id: UUID, criteria: SmartGroupCriteria)?
+
+    public var activeSmartGroup: SmartGroup? {
+        guard let activeSmartGroupID else { return nil }
+        return plan?.smartGroups.first { $0.id == activeSmartGroupID }
+    }
 
     public var zoomScale: CGFloat = 1.0
     public var canvasOffset: CGSize = .zero
@@ -204,12 +226,45 @@ public final class PlanViewModel {
         if !activeFilters.isEmpty, !activeFilters.contains(displayState) {
             return false
         }
+
+        if let criteria = activeCriteria, !criteria.isEmpty {
+            let candidate = SmartGroupCandidate(
+                state: displayState,
+                priority: task.priority,
+                tags: task.tags,
+                category: task.category,
+                dueDate: task.dueDate,
+                isOverdue: task.isOverdue,
+                haystack: Self.haystack(for: task)
+            )
+            guard criteria.matches(candidate, today: .now) else { return false }
+        }
+
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !query.isEmpty else { return true }
-        let haystack = ([task.title, task.details, task.notes, task.category ?? ""] + task.tags)
+        return Self.haystack(for: task).contains(query)
+    }
+
+    /// The active smart group's criteria, memoised by group id so selecting a group doesn't re-derive
+    /// them for every task on every render.
+    private var activeCriteria: SmartGroupCriteria? {
+        guard let id = activeSmartGroupID else { return nil }
+        if let cachedCriteria, cachedCriteria.id == id { return cachedCriteria.criteria }
+        guard let group = plan?.smartGroups.first(where: { $0.id == id }) else { return nil }
+        let criteria = group.criteria
+        cachedCriteria = (id, criteria)
+        return criteria
+    }
+
+    /// Invalidates the memoised criteria. Call after editing the active group.
+    public func smartGroupCriteriaDidChange() {
+        cachedCriteria = nil
+    }
+
+    private static func haystack(for task: PlanTask) -> String {
+        ([task.title, task.details, task.notes, task.category ?? ""] + task.tags)
             .joined(separator: " ")
             .lowercased()
-        return haystack.contains(query)
     }
 
     // MARK: - Render snapshot
@@ -401,13 +456,29 @@ public final class PlanViewModel {
     /// Shows the Overview dashboard and clears any active focus filter.
     public func openOverview() {
         activeFilters = []
+        clearSmartGroup()
         showOverview = true
     }
 
     /// Focuses a single display state — graph (dimming non-matches) or list for Closed.
     public func focus(on state: TaskDisplayState) {
+        clearSmartGroup()
         activeFilters = [state]
         viewMode = (state == .closed) ? .list : .graph
+    }
+
+    /// Applies a saved filter. Mutually exclusive with the Focus rows, so only one saved filter is
+    /// ever in force and the sidebar selection always reflects what's actually applied.
+    public func applySmartGroup(_ group: SmartGroup) {
+        activeFilters = []
+        cachedCriteria = nil
+        activeSmartGroupID = group.id
+        showOverview = false
+    }
+
+    public func clearSmartGroup() {
+        activeSmartGroupID = nil
+        cachedCriteria = nil
     }
 
     /// Selects a task and reveals it on the graph (leaving the overview/list).

@@ -62,6 +62,15 @@ public final class Plan {
         set { dependenciesStorage = newValue }
     }
 
+    @Relationship(deleteRule: .cascade, inverse: \SmartGroup.plan)
+    var smartGroupsStorage: [SmartGroup]?
+
+    /// The project's saved filters, in sidebar order.
+    public var smartGroups: [SmartGroup] {
+        get { (smartGroupsStorage ?? []).sorted { ($0.sortOrder, $0.createdAt) < ($1.sortOrder, $1.createdAt) } }
+        set { smartGroupsStorage = newValue }
+    }
+
     public init(
         id: UUID = UUID(),
         title: String,

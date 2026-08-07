@@ -306,6 +306,36 @@ public final class PlanStore {
         save()
     }
 
+    // MARK: - Smart groups
+
+    @discardableResult
+    public func createSmartGroup(in plan: Plan, name: String = "New Smart Group") -> SmartGroup {
+        let group = SmartGroup(name: name, sortOrder: nextSmartGroupSortOrder(in: plan))
+        // Only the to-one side is written — SwiftData maintains the inverse (see `createTask`).
+        group.plan = plan
+        plan.touch()
+        save()
+        return group
+    }
+
+    private func nextSmartGroupSortOrder(in plan: Plan) -> Int {
+        (plan.smartGroups.map(\.sortOrder).max() ?? -1) + 1
+    }
+
+    public func deleteSmartGroup(_ group: SmartGroup) {
+        let plan = group.plan
+        modelContext.delete(group)
+        plan?.touch()
+        save()
+    }
+
+    /// Persists an edit made to a smart group's criteria. Coalesced, because the editor writes on
+    /// every keystroke in its name and text fields.
+    public func smartGroupDidChange(_ group: SmartGroup) {
+        group.touch()
+        saveSoon()
+    }
+
     // MARK: - Dependencies
 
     /// Validates and creates a `prerequisite ───▶ dependent` dependency, or throws
