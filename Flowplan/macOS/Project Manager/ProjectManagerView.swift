@@ -4,6 +4,7 @@
 
 import SwiftUI
 import SwiftData
+import AppKit
 
 /// Lists all projects and edits their metadata: name, description, and associated repositories.
 struct ProjectManagerView: View {
@@ -17,6 +18,13 @@ struct ProjectManagerView: View {
     @State private var renameText: String = ""
     @State private var groupingPlan: Plan?
     @State private var newGroupText: String = ""
+
+    /// The project just created by the "+" button, awaiting focus in the name field.
+    ///
+    /// Deliberately not "focus whenever the editor appears": selecting a project in the list would
+    /// then steal focus and select its whole name, one keystroke away from overwriting it.
+    @State private var pendingNameFocusPlanID: UUID?
+    @FocusState private var isNameFieldFocused: Bool
 
     /// The repository URL currently being imported (drives the per-row spinner), if any.
     @State private var importingRepo: String?
@@ -171,6 +179,8 @@ struct ProjectManagerView: View {
                     Button {
                         let plan = store.createPlan()
                         selectedPlanID = plan.id
+                        // The editor isn't mounted yet; the name field picks this up in onAppear.
+                        pendingNameFocusPlanID = plan.id
                     } label: {
                         Label("New Project", systemImage: "plus")
                     }
@@ -249,8 +259,15 @@ struct ProjectManagerView: View {
                     store?.saveSoon()
                 } content: { draft in
                     TextField("Name", text: draft)
+                        .focused($isNameFieldFocused)
                 }
                 .id(planID)
+                .onAppear {
+                    guard pendingNameFocusPlanID == planID else { return }
+                    pendingNameFocusPlanID = nil
+                    isNameFieldFocused = true
+                    selectAllInFocusedTextField()
+                }
             }
 
             Section("Icon") {
@@ -414,6 +431,20 @@ struct ProjectManagerView: View {
         plan.repositoryURLs.remove(at: index)
         plan.touch()
         store.save()
+    }
+
+    /// Selects the whole contents of whichever text field currently has focus, so a freshly created
+    /// project's placeholder name can be typed straight over.
+    ///
+    /// `@FocusState` moves first responder but does not reliably select the existing text, and a
+    /// focused SwiftUI `TextField` on macOS is backed by the window's shared field editor — an
+    /// `NSTextView` — so selection has to go through that. Hopped to the next runloop turn because
+    /// focus has not been installed yet while `onAppear` is running.
+    private func selectAllInFocusedTextField() {
+        DispatchQueue.main.async {
+            guard let editor = NSApp.keyWindow?.firstResponder as? NSTextView else { return }
+            editor.selectAll(nil)
+        }
     }
 
     /// Looks a project up by id rather than capturing it.
