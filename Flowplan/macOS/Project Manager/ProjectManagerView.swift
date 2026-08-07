@@ -71,46 +71,52 @@ struct ProjectManagerView: View {
         return plans.filter { $0.matches(query: searchText) }
     }
 
+    /// The distinct group names in use, alphabetically, excluding the ungrouped (empty) name.
+    ///
+    /// Derived from the `@Query` results rather than `store.planGroups()`, which issues a fresh fetch
+    /// of every project — it is read from the editor's body, so that was a full table fetch per
+    /// keystroke in the name/description fields.
+    private var planGroups: [String] {
+        Array(Set(plans.map(\.group))).filter { !$0.isEmpty }.sorted()
+    }
+
     /// `plans` is already sorted by group, so equal-group runs are contiguous and can be sliced
     /// without re-sorting — which keeps section order identical to the flat query order. Filtering
     /// preserves that order, so empty groups simply drop out.
     private var groupedPlans: [PlanSection] {
-        filteredPlans.reduce(into: [PlanSection]()) { sections, plan in
-            if let last = sections.last, last.name == plan.group {
-                sections[sections.count - 1] = PlanSection(name: last.name, plans: last.plans + [plan])
+        // Accumulates into a mutable array of plans per section; rebuilding the last section with
+        // `last.plans + [plan]` copied the run on every project, making this quadratic.
+        var sections: [(name: String, plans: [Plan])] = []
+        for plan in filteredPlans {
+            if !sections.isEmpty, sections[sections.count - 1].name == plan.group {
+                sections[sections.count - 1].plans.append(plan)
             } else {
-                sections.append(PlanSection(name: plan.group, plans: [plan]))
+                sections.append((name: plan.group, plans: [plan]))
             }
         }
+        return sections.map { PlanSection(name: $0.name, plans: $0.plans) }
     }
 
     private func planRows(in section: PlanSection) -> some View {
+        // Each row is its own view so that SwiftUI's observation tracking scopes to that project.
+        // Inline, this body read every project's `title`, `icon` and `tasks` — so editing one
+        // project's name invalidated the whole window and re-faulted all 50-odd task relationships
+        // on every keystroke.
         ForEach(section.plans) { plan in
-            Label {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(plan.title.isEmpty ? "Untitled Plan" : plan.title)
-                    Text("\(plan.tasks.count) task\(plan.tasks.count == 1 ? "" : "s")")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            } icon: {
-                Image(systemName: plan.icon)
-            }
-            .tag(plan.id)
-            .contextMenu {
-                Button {
+            PlanRow(
+                plan: plan,
+                groups: planGroups,
+                onRename: {
                     renameText = plan.title
                     renamingPlan = plan
-                } label: {
-                    Label("Rename…", systemImage: "pencil")
-                }
-                groupMenu(for: plan)
-                Button(role: .destructive) {
-                    deletePlan(plan)
-                } label: {
-                    Label("Delete Project", systemImage: "trash")
-                }
-            }
+                },
+                onNewGroup: {
+                    newGroupText = ""
+                    groupingPlan = plan
+                },
+                onDelete: { deletePlan(plan) }
+            )
+            .tag(plan.id)
         }
         // Reordering is meaningless while filtering: the offsets index into the visible subset, so a
         // drag would renumber against positions that don't match the real list.
@@ -194,36 +200,6 @@ struct ProjectManagerView: View {
         }
     }
 
-    /// "Move to Group" submenu: every existing group, plus ungrouped and a new-group escape hatch.
-    @ViewBuilder
-    private func groupMenu(for plan: Plan) -> some View {
-        Menu {
-            Button {
-                store.setGroup("", for: plan)
-            } label: {
-                if plan.group.isEmpty { Label("Ungrouped", systemImage: "checkmark") } else { Text("Ungrouped") }
-            }
-            let groups = store.planGroups()
-            if !groups.isEmpty {
-                Divider()
-                ForEach(groups, id: \.self) { group in
-                    Button {
-                        store.setGroup(group, for: plan)
-                    } label: {
-                        if plan.group == group { Label(group, systemImage: "checkmark") } else { Text(group) }
-                    }
-                }
-            }
-            Divider()
-            Button("New Group…") {
-                newGroupText = ""
-                groupingPlan = plan
-            }
-        } label: {
-            Label("Move to Group", systemImage: "folder")
-        }
-    }
-
     private var newGroupPresented: Binding<Bool> {
         Binding(
             get: { groupingPlan != nil },
@@ -264,36 +240,18 @@ struct ProjectManagerView: View {
             }
 
             Section("Icon") {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 40), spacing: 8)], spacing: 8) {
-                    ForEach(Self.iconChoices, id: \.self) { symbol in
-                        Button {
-                            plan.icon = symbol
-                            plan.touch()
-                            store.save()
-                        } label: {
-                            Image(systemName: symbol)
-                                .font(.system(size: 16))
-                                .frame(width: 36, height: 30)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 6)
-                                        .fill(plan.icon == symbol ? Color.accentColor.opacity(0.22) : Color.clear)
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 6)
-                                        .strokeBorder(plan.icon == symbol ? Color.accentColor : Color.secondary.opacity(0.25))
-                                )
-                        }
-                        .buttonStyle(.plain)
-                        .help(symbol)
-                    }
+                IconGrid(planID: plan.id, selected: plan.icon, choices: Self.iconChoices) { symbol in
+                    plan.icon = symbol
+                    plan.touch()
+                    store.save()
                 }
-                .padding(.vertical, 4)
+                .equatable()
             }
 
             Section("Group") {
                 // `.id` rebuilds the field (reseeding its draft) when a different project is
                 // selected, so the editor never shows a stale group name.
-                GroupField(plan: plan, existingGroups: store.planGroups()) {
+                GroupField(plan: plan, existingGroups: planGroups) {
                     store.setGroup($0, for: plan)
                 }
                 .id(plan.id)
@@ -427,17 +385,21 @@ struct ProjectManagerView: View {
         store.save()
     }
 
+    // The free-text fields below fire once per keystroke. They write through to the model
+    // immediately but persist via `saveSoon()`: a synchronous save per character also schedules a
+    // CloudKit export each time, and re-runs the `@Query` backing the whole window.
+
     private func titleBinding(_ plan: Plan) -> Binding<String> {
         Binding(
             get: { plan.title },
-            set: { plan.title = $0; plan.touch(); store.save() }
+            set: { plan.title = $0; plan.touch(); store.saveSoon() }
         )
     }
 
     private func summaryBinding(_ plan: Plan) -> Binding<String> {
         Binding(
             get: { plan.summary },
-            set: { plan.summary = $0; plan.touch(); store.save() }
+            set: { plan.summary = $0; plan.touch(); store.saveSoon() }
         )
     }
 
@@ -448,9 +410,119 @@ struct ProjectManagerView: View {
                 guard index < plan.repositoryURLs.count else { return }
                 plan.repositoryURLs[index] = $0
                 plan.touch()
-                store.save()
+                store.saveSoon()
             }
         )
+    }
+}
+
+/// One project in the Project Manager's sidebar, with its context menu.
+///
+/// Deliberately a separate view: reading `title`, `icon` and `tasks` here scopes the observation
+/// dependency to a single project, so editing one project doesn't invalidate every other row.
+private struct PlanRow: View {
+
+    @Environment(PlanStore.self) private var store
+
+    let plan: Plan
+    let groups: [String]
+    let onRename: () -> Void
+    let onNewGroup: () -> Void
+    let onDelete: () -> Void
+
+    var body: some View {
+        Label {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(plan.title.isEmpty ? "Untitled Plan" : plan.title)
+                Text("\(plan.tasks.count) task\(plan.tasks.count == 1 ? "" : "s")")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        } icon: {
+            Image(systemName: plan.icon)
+        }
+        .contextMenu {
+            Button {
+                onRename()
+            } label: {
+                Label("Rename…", systemImage: "pencil")
+            }
+            groupMenu
+            Button(role: .destructive) {
+                onDelete()
+            } label: {
+                Label("Delete Project", systemImage: "trash")
+            }
+        }
+    }
+
+    /// "Move to Group" submenu: every existing group, plus ungrouped and a new-group escape hatch.
+    private var groupMenu: some View {
+        Menu {
+            Button {
+                store.setGroup("", for: plan)
+            } label: {
+                if plan.group.isEmpty { Label("Ungrouped", systemImage: "checkmark") } else { Text("Ungrouped") }
+            }
+            if !groups.isEmpty {
+                Divider()
+                ForEach(groups, id: \.self) { group in
+                    Button {
+                        store.setGroup(group, for: plan)
+                    } label: {
+                        if plan.group == group { Label(group, systemImage: "checkmark") } else { Text(group) }
+                    }
+                }
+            }
+            Divider()
+            Button("New Group…") { onNewGroup() }
+        } label: {
+            Label("Move to Group", systemImage: "folder")
+        }
+    }
+}
+
+/// The project editor's icon picker.
+///
+/// Kept as a separate `Equatable` view because it builds ~90 buttons: as part of the editor's own
+/// body it was rebuilt on every keystroke in the name/description/repository fields, none of which
+/// can change which icon is selected. `planID` is part of the comparison so that switching to a
+/// different project always refreshes `onSelect` — two projects can share an icon, and a stale
+/// closure would write to the previously selected project.
+private struct IconGrid: View, Equatable {
+
+    let planID: UUID
+    let selected: String
+    let choices: [String]
+    let onSelect: (String) -> Void
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.planID == rhs.planID && lhs.selected == rhs.selected && lhs.choices == rhs.choices
+    }
+
+    var body: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 40), spacing: 8)], spacing: 8) {
+            ForEach(choices, id: \.self) { symbol in
+                Button {
+                    onSelect(symbol)
+                } label: {
+                    Image(systemName: symbol)
+                        .font(.system(size: 16))
+                        .frame(width: 36, height: 30)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6)
+                                .fill(selected == symbol ? Color.accentColor.opacity(0.22) : Color.clear)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6)
+                                .strokeBorder(selected == symbol ? Color.accentColor : Color.secondary.opacity(0.25))
+                        )
+                }
+                .buttonStyle(.plain)
+                .help(symbol)
+            }
+        }
+        .padding(.vertical, 4)
     }
 }
 
