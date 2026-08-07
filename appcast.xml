@@ -3,6 +3,15 @@
     <channel>
         <title>Flowplan</title>
         <item>
+            <title>1.0.17</title>
+            <pubDate>Fri, 07 Aug 2026 12:34:01 +0200</pubDate>
+            <sparkle:version>1.0.17</sparkle:version>
+            <sparkle:shortVersionString>1.0.17</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <enclosure url="https://github.com/memfrag/Flowplan/releases/download/1.0.17/Flowplan-1.0.17.dmg" length="8498601" type="application/octet-stream" sparkle:edSignature="z/VO0sf+eGbN5/KTFSN+tVB6KlkyBEuRnGpx+yzDW+TFqq8vBaQd6Kuxgwi2wfYCaVTH5F6zwb4+QyVvB3GHAg=="/>
+        </item>
+        <item>
             <title>1.0.16</title>
             <pubDate>Fri, 07 Aug 2026 12:12:08 +0200</pubDate>
             <sparkle:version>1.0.16</sparkle:version>
@@ -19,15 +28,6 @@
             <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
             <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
             <enclosure url="https://github.com/memfrag/Flowplan/releases/download/1.0.15/Flowplan-1.0.15.dmg" length="8489951" type="application/octet-stream" sparkle:edSignature="7fIin6q9Ipyt+GXubwTf11swIzCSd2FPUVyRwmaw29hsIzyJuo6HHCcYwCGkJ+mQsaRB9Y2E5F4ZlIjNoxJwDA=="/>
-        </item>
-        <item>
-            <title>1.0.14</title>
-            <pubDate>Thu, 23 Jul 2026 00:22:25 +0200</pubDate>
-            <sparkle:version>1.0.14</sparkle:version>
-            <sparkle:shortVersionString>1.0.14</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <enclosure url="https://github.com/memfrag/Flowplan/releases/download/1.0.14/Flowplan-1.0.14.dmg" length="8469493" type="application/octet-stream" sparkle:edSignature="ZBKZlhdrDtOvUymLYqrh8dUa2s+fPddb3aG6GoQYWADFBNRE4OILn2/VLvgnTSxsa5YLIg4LoCu7ljSvvhw3Bg=="/>
         </item>
     </channel>
 </rss>
