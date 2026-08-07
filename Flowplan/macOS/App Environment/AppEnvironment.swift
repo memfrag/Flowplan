@@ -72,6 +72,15 @@ extension AppEnvironment {
     static func makeModelContainer(inMemory: Bool = false) -> ModelContainer {
         let schema = Schema([Plan.self, PlanTask.self, TaskDependency.self, TaskComment.self])
 
+        // A test run boots the app as its test host, which would otherwise open the real store and
+        // mirror it to CloudKit. Unit tests make their own in-memory containers; the ambient one must
+        // not touch the user's data.
+        if isRunningTests {
+            let configuration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true, cloudKitDatabase: .none)
+            return (try? ModelContainer(for: schema, configurations: [configuration]))
+                ?? fatalContainer(schema: schema)
+        }
+
         if inMemory {
             let configuration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true, cloudKitDatabase: .none)
             return (try? ModelContainer(for: schema, configurations: [configuration]))
@@ -108,7 +117,35 @@ extension AppEnvironment {
     private static func storeURL() -> URL {
         let directory = URL.applicationSupportDirectory.appending(path: "Flowplan", directoryHint: .isDirectory)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        return directory.appending(path: "Flowplan.store")
+        return directory.appending(path: storeName)
+    }
+
+    /// Debug builds get their own store file.
+    ///
+    /// Debug and Release sign with different entitlements (`aps-environment` development vs
+    /// production), which puts them on *different CloudKit environments* under the same container.
+    /// Sharing one local store between them invalidates the mirroring change token every time you
+    /// switch ("client knowledge differs from server knowledge"); Core Data then resets sync state
+    /// and re-imports from the other environment, merging divergent versions of the same rows. That
+    /// is how `Plan.nextTaskNumber` — a last-writer-wins `Int` — ends up rolled backwards and hands
+    /// out a task number that is already taken.
+    ///
+    /// Splitting the file means a Debug build starts from its own (seeded) data rather than your real
+    /// projects. To work against a copy of the real data, duplicate `Flowplan.store*` to
+    /// `Flowplan-Debug.store*`.
+    private static var storeName: String {
+        #if DEBUG
+        "Flowplan-Debug.store"
+        #else
+        "Flowplan.store"
+        #endif
+    }
+
+    /// Whether this process is an XCTest/Swift Testing run rather than the real app.
+    private static var isRunningTests: Bool {
+        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+            || ProcessInfo.processInfo.environment["XCTestBundlePath"] != nil
+            || NSClassFromString("XCTestCase") != nil
     }
 
     private static let log = Logger(subsystem: "io.apparata.Flowplan", category: "ModelContainer")

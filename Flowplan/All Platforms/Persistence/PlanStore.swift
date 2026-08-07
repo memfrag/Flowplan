@@ -76,19 +76,32 @@ public final class PlanStore {
     }
 
     /// Assigns stable numbers to any tasks that predate the numbering feature (or arrived via import
-    /// without one), and reconciles each plan's ``Plan/nextTaskNumber`` so future tasks never collide
-    /// with existing ones. Idempotent — safe to call on every launch.
+    /// without one), repairs any duplicate numbers, and reconciles each plan's
+    /// ``Plan/nextTaskNumber`` so future tasks never collide with existing ones. Idempotent — safe to
+    /// call on every launch.
+    ///
+    /// Duplicates are possible because CloudKit forbids unique constraints and
+    /// ``Plan/nextTaskNumber`` is last-writer-wins, so a stale import can roll it backwards and hand
+    /// the same number out twice (see ``nextTaskNumber(in:)``). Numbers are user-facing and quoted in
+    /// comments and MCP calls, so the *oldest* task keeps the contested number and the newer ones
+    /// move to fresh numbers at the end.
     public func backfillTaskNumbers() {
         var didChange = false
         for plan in allPlans() {
-            let unnumbered = plan.tasks.filter { $0.number <= 0 }
             var counter = max(plan.nextTaskNumber, (plan.tasks.map(\.number).max() ?? 0) + 1)
-            for task in unnumbered.sorted(by: { $0.createdAt < $1.createdAt }) {
+
+            // Oldest first, so the earliest task keeps a contested number and the unnumbered ones are
+            // numbered in creation order.
+            var seen = Set<Int>()
+            for task in plan.tasks.sorted(by: { $0.createdAt < $1.createdAt }) {
+                if task.number > 0, seen.insert(task.number).inserted { continue }
                 task.number = counter
+                seen.insert(counter)
                 counter += 1
                 didChange = true
             }
-            if plan.nextTaskNumber < counter {
+
+            if plan.nextTaskNumber != counter {
                 plan.nextTaskNumber = counter
                 didChange = true
             }
@@ -153,8 +166,14 @@ public final class PlanStore {
     }
 
     /// Claims the plan's next task number, advancing the counter so numbers are never reused.
+    ///
+    /// Deliberately takes the maximum of the stored counter and one past the highest number actually
+    /// in use, rather than trusting ``Plan/nextTaskNumber`` alone. CloudKit forbids unique
+    /// constraints, so the counter is an ordinary last-writer-wins `Int`: an import carrying an older
+    /// value silently rolls it backwards, and the next task then reuses a number that is already
+    /// taken. Deriving from the tasks themselves makes that self-healing.
     private func nextTaskNumber(in plan: Plan) -> Int {
-        let number = plan.nextTaskNumber
+        let number = max(plan.nextTaskNumber, (plan.tasks.map(\.number).max() ?? 0) + 1)
         plan.nextTaskNumber = number + 1
         return number
     }

@@ -230,4 +230,52 @@ struct PlanStoreTests {
             #expect(plan.tasks.map(\.number).sorted() == numbersBefore)
         }
     }
+
+    /// A stale CloudKit import can roll `nextTaskNumber` backwards (it is last-writer-wins — CloudKit
+    /// forbids unique constraints), which used to hand out a number that was already taken.
+    @Test func creatingATaskNeverReusesANumberAfterTheCounterRollsBack() {
+        withStore { store in
+            let plan = store.createPlan(title: "P")
+            let a = store.createTask(in: plan, title: "A", at: .zero)
+            let b = store.createTask(in: plan, title: "B", at: .zero)
+            #expect([a.number, b.number] == [1, 2] as [Int])
+
+            // Simulate the import clobbering the counter with an older value.
+            plan.nextTaskNumber = 1
+
+            let c = store.createTask(in: plan, title: "C", at: .zero)
+            #expect(c.number == 3)
+            #expect(Set(plan.tasks.map(\.number)).count == plan.tasks.count)
+        }
+    }
+
+    @Test func backfillRenumbersDuplicatesKeepingTheOldest() {
+        withStore { store in
+            let plan = store.createPlan(title: "P")
+            let a = store.createTask(in: plan, title: "A", at: .zero)
+            let b = store.createTask(in: plan, title: "B", at: .zero)
+            let c = store.createTask(in: plan, title: "C", at: .zero)
+            // Force the collision the rolled-back counter produced: B and C both land on A's number.
+            b.number = a.number
+            c.number = a.number
+            // ...and make creation order unambiguous.
+            b.createdAt = a.createdAt.addingTimeInterval(1)
+            c.createdAt = a.createdAt.addingTimeInterval(2)
+
+            store.backfillTaskNumbers()
+
+            // The oldest keeps the contested number. The newer two move to the end, in creation
+            // order — past the counter's high-water mark (4), never onto 2 and 3, which numbers that
+            // have already been handed out once and must not be reused.
+            #expect(a.number == 1)
+            #expect(b.number == 4)
+            #expect(c.number == 5)
+            #expect(Set(plan.tasks.map(\.number)).count == 3)
+            #expect(plan.nextTaskNumber == 6)
+
+            // Still idempotent once repaired.
+            store.backfillTaskNumbers()
+            #expect([a.number, b.number, c.number] == [1, 4, 5] as [Int])
+        }
+    }
 }

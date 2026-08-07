@@ -9,6 +9,7 @@ nonisolated enum MCPToolError: Error, Sendable {
     case projectNotFound(query: String, available: [String])
     case ambiguousProject(query: String, matches: [String])
     case taskNotFound(project: String, query: String)
+    case ambiguousTask(project: String, number: Int, matches: [(id: UUID, title: String)])
     case invalidArgument(String)
     case taskBlocked(task: String, blockers: [String])
     case dependencyInvalid(DependencyValidationError)
@@ -23,6 +24,13 @@ nonisolated enum MCPToolError: Error, Sendable {
             return "\"\(query)\" matches multiple projects: \(matches.joined(separator: ", ")). Use the full title or the project's UUID."
         case .taskNotFound(let project, let query):
             return "No task matching \"\(query)\" was found in project \"\(project)\"."
+        case .ambiguousTask(let project, let number, let matches):
+            let list = matches.map { "\($0.id) '\($0.title)'" }.joined(separator: "; ")
+            return """
+                Task #\(number) is ambiguous in project "\(project)" — \(matches.count) tasks share \
+                that number: \(list). Address one by its UUID. Restarting Flowplan renumbers the \
+                duplicates so each number is unique again.
+                """
         case .invalidArgument(let detail):
             return detail
         case .taskBlocked(let task, let blockers):

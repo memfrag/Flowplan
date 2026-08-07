@@ -303,8 +303,23 @@ final class MCPTaskService {
     private func resolveTask(in plan: Plan, query: String) throws -> PlanTask {
         let trimmed = query.trimmingCharacters(in: .whitespaces)
         let normalized = trimmed.hasPrefix("#") ? String(trimmed.dropFirst()) : trimmed
-        if let number = Int(normalized), let match = plan.tasks.first(where: { $0.number == number }) {
-            return match
+        if let number = Int(normalized) {
+            // Numbers should be unique, but CloudKit can't enforce that (see
+            // `PlanStore.nextTaskNumber(in:)`). Silently picking one of a colliding pair would act on
+            // the wrong task, so say so instead.
+            let matches = plan.tasks.filter { $0.number == number }
+            if matches.count > 1 {
+                throw MCPToolError.ambiguousTask(
+                    project: plan.title,
+                    number: number,
+                    matches: matches
+                        .sorted { $0.createdAt < $1.createdAt }
+                        .map { (id: $0.id, title: $0.title) }
+                )
+            }
+            if let match = matches.first {
+                return match
+            }
         }
         if let uuid = UUID(uuidString: trimmed), let match = plan.task(id: uuid) {
             return match
