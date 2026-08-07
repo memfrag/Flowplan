@@ -6,7 +6,24 @@ import SwiftUI
 
 /// A single task card on the graph canvas. Colour-coded by derived ``TaskDisplayState`` with an
 /// icon + label so state is never conveyed by colour alone (spec §8).
-struct TaskCardView: View {
+struct TaskCardView: View, Equatable {
+
+    /// Cards are `Equatable` so a drag only rebuilds the cards that actually changed — dragging used
+    /// to re-evaluate every card's body on every drag event, and laying out the title text of cards
+    /// that hadn't moved was a large part of the cost.
+    ///
+    /// Compares the rendered values only. `editingTitle` and `onCommitEdit` are excluded (a closure
+    /// isn't comparable), so any card that is mid-edit always re-renders — that's the one case where
+    /// the binding's value affects what's drawn.
+    static func == (lhs: TaskCardView, rhs: TaskCardView) -> Bool {
+        if lhs.isEditing || rhs.isEditing { return false }
+        return lhs.content == rhs.content
+            && lhs.number == rhs.number
+            && lhs.state == rhs.state
+            && lhs.isSelected == rhs.isSelected
+            && lhs.isDimmed == rhs.isDimmed
+            && lhs.linkTarget == rhs.linkTarget
+    }
 
     /// How this card should be highlighted as the drop target of an in-progress dependency drag.
     enum LinkTargetHighlight: Equatable {
@@ -17,7 +34,9 @@ struct TaskCardView: View {
         case invalid
     }
 
-    let task: PlanTask
+    /// The card's contents as plain values — see ``PlanViewModel/CardContent`` for why this isn't
+    /// the `PlanTask` itself.
+    let content: PlanViewModel.CardContent
     let number: Int
     let state: TaskDisplayState
     let isSelected: Bool
@@ -50,7 +69,7 @@ struct TaskCardView: View {
                             if !focused { onCommitEdit() }
                         }
                 } else {
-                    Text(task.title)
+                    Text(content.title)
                         .font(.callout.weight(.semibold))
                         .lineLimit(4)
                         .fixedSize(horizontal: false, vertical: true)
@@ -102,13 +121,13 @@ struct TaskCardView: View {
                 .font(.caption2.monospacedDigit())
                 .foregroundStyle(.secondary)
 
-            if !task.details.isEmpty {
+            if content.hasDetails {
                 Image(systemName: "text.alignleft")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .help("Has a description")
             }
-            if !task.notes.isEmpty {
+            if content.hasNotes {
                 Image(systemName: "text.bubble")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
@@ -119,12 +138,12 @@ struct TaskCardView: View {
     }
 
     private var hasBottomMetadata: Bool {
-        (task.category?.isEmpty == false) || task.estimate != nil || task.priority == .high
+        (content.category?.isEmpty == false) || content.estimateText != nil || content.isHighPriority
     }
 
     private var bottomMetadata: some View {
         HStack(spacing: 8) {
-            if let category = task.category, !category.isEmpty {
+            if let category = content.category, !category.isEmpty {
                 Text(category)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
@@ -134,18 +153,18 @@ struct TaskCardView: View {
                     .background(Capsule().fill(.quaternary))
             }
             Spacer(minLength: 0)
-            if let estimate = task.estimate {
+            if let estimateText = content.estimateText {
                 HStack(spacing: 3) {
                     Image(systemName: "clock")
-                    Text(estimate.displayText)
+                    Text(estimateText)
                 }
                 .font(.caption2)
                 .foregroundStyle(.secondary)
             }
-            if let priority = task.priority, priority == .high {
-                Image(systemName: priority.systemImage)
+            if content.isHighPriority {
+                Image(systemName: TaskPriority.high.systemImage)
                     .font(.caption2)
-                    .foregroundStyle(priority.color)
+                    .foregroundStyle(TaskPriority.high.color)
             }
         }
     }

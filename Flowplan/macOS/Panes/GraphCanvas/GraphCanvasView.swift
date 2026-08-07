@@ -31,6 +31,15 @@ struct GraphCanvasView: View {
     @State private var draggingTaskIDs: Set<UUID> = []
     @State private var dragTranslation: CGSize = .zero
 
+    /// The render snapshot frozen for the duration of a card drag.
+    ///
+    /// `dragTranslation` is view state, so every drag event re-runs this body — which re-derived the
+    /// whole snapshot each time: re-sorting every task, rebuilding the dependency graph, and
+    /// rebuilding four dictionaries, per frame. Nothing in the snapshot can change while a drag is in
+    /// flight (positions are committed on drop), so it is captured once when the drag starts and
+    /// released on drop.
+    @State private var dragSnapshot: PlanViewModel.RenderSnapshot?
+
     // Empty-canvas drag is handled by two simultaneous gestures (pan + marquee). Each independently
     // decides — from the shift key on its own first event — whether it owns the current drag, so they
     // never depend on each other's state. `nil` = not yet decided this drag.
@@ -49,7 +58,7 @@ struct GraphCanvasView: View {
 
     var body: some View {
         GeometryReader { geo in
-            let snapshot = viewModel.renderSnapshot()
+            let snapshot = dragSnapshot ?? viewModel.renderSnapshot()
             let size = contentSize(for: snapshot, viewport: geo.size)
 
             ZStack {
@@ -290,7 +299,7 @@ struct GraphCanvasView: View {
         // BEFORE `.position`, because `.position` expands the view to fill the whole canvas —
         // attaching `.onHover` after it would make every card's hover region cover the canvas.
         return TaskCardView(
-            task: task,
+            content: snapshot.content(of: task),
             number: snapshot.number(of: task),
             state: state,
             isSelected: viewModel.isSelected(task.id),
@@ -300,6 +309,7 @@ struct GraphCanvasView: View {
             editingTitle: $editingTitle,
             onCommitEdit: { commitEdit(task) }
         )
+        .equatable()
         .overlay(alignment: .trailing) { dependencyHandle(for: task) }
         .contentShape(Rectangle())
         // Select immediately on press (via the drag gesture) so highlighting is instant.
@@ -425,6 +435,9 @@ struct GraphCanvasView: View {
                         if !viewModel.isSelected(task.id) { viewModel.selectTask(task.id) }
                         draggingTaskIDs = [task.id]
                     }
+                    // Freeze the snapshot for the drag — see `dragSnapshot`. Captured after the
+                    // selection settles so cards render with the right selected state throughout.
+                    dragSnapshot = viewModel.renderSnapshot()
                 }
                 dragTranslation = value.translation
             }
@@ -439,6 +452,7 @@ struct GraphCanvasView: View {
                 }
                 draggingTaskIDs = []
                 dragTranslation = .zero
+                dragSnapshot = nil
             }
     }
 
@@ -658,7 +672,8 @@ struct GraphCanvasView: View {
     }
 
     private func taskHit(at point: CGPoint, excluding excludedID: UUID) -> PlanTask? {
-        viewModel.tasks.first { task in
+        // Unordered: this runs per frame during a link drag and the sort in `tasks` would be wasted.
+        viewModel.unorderedTasks.first { task in
             guard task.id != excludedID else { return false }
             let p = effectivePosition(of: task)
             let rect = CGRect(

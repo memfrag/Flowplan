@@ -39,7 +39,7 @@ struct GraphSnapshotView: View {
 
             ForEach(orderedTasks, id: \.id) { task in
                 TaskCardView(
-                    task: task,
+                    content: PlanViewModel.CardContent(task: task),
                     number: task.number,
                     state: graph.displayState(of: task.id),
                     isSelected: false,

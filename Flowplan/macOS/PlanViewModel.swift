@@ -135,8 +135,21 @@ public final class PlanViewModel {
 
     // MARK: - Derived lookups
 
+    /// Every task in the plan, in a stable creation order.
+    ///
+    /// - Important: This **sorts on every access**. Never call it per frame or per row — profiling a
+    ///   canvas drag showed `sort(by:)` and `_insertionSort` among the hottest frames in the app,
+    ///   because the canvas re-derived this on every drag event. Use ``RenderSnapshot/orderedTasks``
+    ///   when an ordered list is needed, or ``unorderedTasks`` when order is irrelevant.
     public var tasks: [PlanTask] {
         (plan?.tasks ?? []).sorted { $0.createdAt < $1.createdAt }
+    }
+
+    /// The plan's tasks in whatever order SwiftData hands them back.
+    ///
+    /// For filters, counts and hit tests, where the sort in ``tasks`` would be wasted work.
+    public var unorderedTasks: [PlanTask] {
+        plan?.tasks ?? []
     }
 
     public var selectedTask: PlanTask? {
@@ -204,11 +217,35 @@ public final class PlanViewModel {
     /// A per-render snapshot of everything the graph canvas needs, computed from a single
     /// `TaskGraph` build and one sorted pass — so the canvas doesn't rebuild the graph per card
     /// or do O(N) id lookups per edge on every frame.
+    /// Everything a task card draws, as plain values.
+    ///
+    /// Card views take this rather than the `PlanTask` itself so they can be `Equatable`: comparing
+    /// two references to the same `@Model` can never detect a change (both sides are literally the
+    /// same object), so a card holding a `PlanTask` cannot be equatable-gated without going stale.
+    public struct CardContent: Equatable {
+        public var title: String
+        public var hasDetails: Bool
+        public var hasNotes: Bool
+        public var category: String?
+        public var estimateText: String?
+        public var isHighPriority: Bool
+
+        public init(task: PlanTask) {
+            title = task.title
+            hasDetails = !task.details.isEmpty
+            hasNotes = !task.notes.isEmpty
+            category = task.category
+            estimateText = task.estimate?.displayText
+            isHighPriority = task.priority == .high
+        }
+    }
+
     public struct RenderSnapshot {
         public var orderedTasks: [PlanTask]
         public var taskByID: [UUID: PlanTask]
         public var displayStateByID: [UUID: TaskDisplayState]
         public var numberByID: [UUID: Int]
+        public var contentByID: [UUID: CardContent] = [:]
 
         public func displayState(of task: PlanTask) -> TaskDisplayState {
             displayStateByID[task.id] ?? .readyToStart
@@ -216,6 +253,10 @@ public final class PlanViewModel {
 
         public func number(of task: PlanTask) -> Int {
             numberByID[task.id] ?? 0
+        }
+
+        public func content(of task: PlanTask) -> CardContent {
+            contentByID[task.id] ?? CardContent(task: task)
         }
     }
 
@@ -230,17 +271,21 @@ public final class PlanViewModel {
         var taskByID: [UUID: PlanTask] = [:]
         var displayStateByID: [UUID: TaskDisplayState] = [:]
         var numberByID: [UUID: Int] = [:]
+        var contentByID: [UUID: CardContent] = [:]
         taskByID.reserveCapacity(visible.count)
+        contentByID.reserveCapacity(visible.count)
         for task in visible {
             taskByID[task.id] = task
             displayStateByID[task.id] = graph.displayState(of: task.id)
             numberByID[task.id] = task.number
+            contentByID[task.id] = CardContent(task: task)
         }
         return RenderSnapshot(
             orderedTasks: visible,
             taskByID: taskByID,
             displayStateByID: displayStateByID,
-            numberByID: numberByID
+            numberByID: numberByID,
+            contentByID: contentByID
         )
     }
 
@@ -458,7 +503,7 @@ public final class PlanViewModel {
 
     /// The number of Closed tasks in the active plan.
     public var closedTaskCount: Int {
-        tasks.filter { $0.progress == .closed }.count
+        unorderedTasks.filter { $0.progress == .closed }.count
     }
 
     /// Requests deletion of all Closed tasks — presents the confirmation dialog if there are any.
