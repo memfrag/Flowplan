@@ -3,6 +3,6 @@
   "id": "io.apparata.Flowplan",
   "displayName": "Flowplan",
   "category": "Productivity",
-  "summary": "Flowplan is a native macOS app for planning work as a dependency graph instead of a flat to-do list — each task's state is derived from its dependencies, so it shows as blocked until everything it needs is done, and finishing one task instantly unlocks whatever was waiting on it. View your plan as a graph, list, board or timeline, filter it with saved smart groups, and sync it across your Macs over iCloud. It also hosts an MCP server, so Claude Code or any other MCP agent can read what's ready, update tasks, and record findings directly in the plan you're looking at.",
+  "summary": "Plan work as a dependency graph, not a to-do list.",
   "assetPattern": "^Flowplan-.*\\.dmg$"
 }
