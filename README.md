@@ -2,6 +2,8 @@
 
 **See what's blocked, ready, and next.**
 
+![Flowplan's graph view, showing task cards connected by dependency arrows and colour-coded by derived state](Docs/Screenshot.png)
+
 Flowplan is a native macOS app for planning work as a **dependency graph** instead of a flat to-do list. Each task can depend on other tasks, and a task only becomes actionable once everything it depends on is done. Flowplan makes that visible: tasks are connected cards on a canvas, and each task's state is derived automatically from its dependencies.
 
 It answers questions a normal to-do app can't:
