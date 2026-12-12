@@ -3,6 +3,15 @@
     <channel>
         <title>Flowplan</title>
         <item>
+            <title>1.1.1</title>
+            <pubDate>Sat, 12 Dec 2026 23:07:53 +0100</pubDate>
+            <sparkle:version>1.1.1</sparkle:version>
+            <sparkle:shortVersionString>1.1.1</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <enclosure url="https://github.com/memfrag/Flowplan/releases/download/1.1.1/Flowplan-1.1.1.dmg" length="8624479" type="application/octet-stream" sparkle:edSignature="MP2xEe6qJry6CMHQbnXzlaWlKlot9w43PMvE/GV9kc6kMWqxM/vfP8l6BnN4/KehHHzyzrIi7NxNiGp69uL6AQ=="/>
+        </item>
+        <item>
             <title>1.1.0</title>
             <pubDate>Fri, 07 Aug 2026 19:21:41 +0200</pubDate>
             <sparkle:version>1.1.0</sparkle:version>
@@ -19,15 +28,6 @@
             <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
             <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
             <enclosure url="https://github.com/memfrag/Flowplan/releases/download/1.0.18/Flowplan-1.0.18.dmg" length="8502571" type="application/octet-stream" sparkle:edSignature="EtVxN0u3FJ87Erdl1L0cWjzvORu5fNi1rQ7LcDAl1kKO+n4kMbr7T3xz9jvI7snZj8sjXXJVFXcCFvk7O8H4CQ=="/>
-        </item>
-        <item>
-            <title>1.0.17</title>
-            <pubDate>Fri, 07 Aug 2026 12:34:01 +0200</pubDate>
-            <sparkle:version>1.0.17</sparkle:version>
-            <sparkle:shortVersionString>1.0.17</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <enclosure url="https://github.com/memfrag/Flowplan/releases/download/1.0.17/Flowplan-1.0.17.dmg" length="8498601" type="application/octet-stream" sparkle:edSignature="z/VO0sf+eGbN5/KTFSN+tVB6KlkyBEuRnGpx+yzDW+TFqq8vBaQd6Kuxgwi2wfYCaVTH5F6zwb4+QyVvB3GHAg=="/>
         </item>
     </channel>
 </rss>
